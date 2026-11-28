@@ -1,12 +1,16 @@
 import os.path as osp
+import types
 
 import torch
+import torch.nn.functional as F
 from collections import OrderedDict
 from copy import deepcopy
 
 from ..config import get_device
 from ..model_store import ensure_model
-from .archs import NAFNet, NAFNetLocal, NAFSSR
+from .archs import LayerNorm2d, NAFNet, NAFNetLocal, NAFSSR
+
+PRECISIONS = ("fp32", "fp16", "autocast")
 
 
 class BaseModel:
@@ -53,6 +57,19 @@ class BaseModel:
         net.load_state_dict(load_net, strict=strict)
 
 
+def _layer_norm_fast(self, x):
+    # sama dengan LayerNormFunction (variansi bias, normalisasi atas kanal), lewat kernel F.layer_norm pada tata letak NHWC
+    return F.layer_norm(x.permute(0, 2, 3, 1), (x.shape[1],), self.weight, self.bias, self.eps).permute(0, 3, 1, 2)
+
+
+def patch_fast_layernorm(net):
+    """Ganti `forward` tiap LayerNorm2d pada `net` (di tempat) dengan versi `F.layer_norm`. Hanya untuk inferensi."""
+    for mod in net.modules():
+        if isinstance(mod, LayerNorm2d):
+            mod.forward = types.MethodType(_layer_norm_fast, mod)
+    return net
+
+
 def define_network(opt):
     network_type = opt.pop("type")
     if network_type == "NAFNet":
@@ -91,6 +108,54 @@ class ImageRestorationModel(BaseModel):
                               param_key=path_opt.get('param_key', 'params'))
 
         self.scale = int(opt['scale'])
+        self._optimized = False
+        self._precision = "fp32"
+        self._channels_last = False
+
+    def optimize(self, precision="fp32", compile=False, channels_last=True, fast_layernorm=True):
+        """Percepat inferensi (opt-in; tanpa memanggil metode ini jalur lama tidak berubah sama sekali). Panggil sekali, setelah model dibuat.
+
+        Args:
+            precision (str): "fp32" (bawaan), "fp16" (seluruh jaringan setengah-presisi) atau "autocast" (bobot fp32, konvolusi fp16
+                lewat `torch.autocast`). "fp16" dan "autocast" hanya untuk CUDA.
+            compile (bool): `torch.compile` jaringan (hanya CUDA). Kompilasi pertama 37 sampai 55 detik di T4, dan untuk bentuk
+                masukan tetap; bentuk baru memicu kompilasi ulang.
+            channels_last (bool): tata letak memori channels_last.
+            fast_layernorm (bool): LayerNorm2d lewat `F.layer_norm` (hasil sama, tanpa fungsi autograd khusus).
+
+        Yang sudah diuji (T4, 100 dokumen, margin kesetaraan CER Donut +-0,005; lihat README):
+            - NAFNet-SIDD-W32: precision="fp16", compile=True (channels_last, fast_layernorm): 4,2x lebih cepat, setara.
+            - NAFNet-REDS-W64: precision="fp32", compile=True: 1,4x, setara.
+            - NAFNet-REDS-W64: precision="autocast", compile=True: 4,5x; setara pada blur gerak, belum terbukti setara pada blur rata-rata 7x7.
+            - NAFNet-REDS-W64 dengan precision="fp16": keluaran NaN, jangan dipakai.
+          Kombinasi lain (SIDD-W64, GoPro, GPU selain T4) belum diuji.
+        """
+        if precision not in PRECISIONS:
+            raise ValueError(f"precision harus salah satu dari {PRECISIONS}, bukan {precision!r}")
+        if self._optimized:
+            raise RuntimeError("optimize() sudah dipanggil pada model ini")
+        if (precision != "fp32" or compile) and self.device.type != "cuda":
+            raise ValueError(f"precision={precision!r} dan compile={compile} memerlukan CUDA (device sekarang: {self.device}); "
+                             f"fp16 di CPU tidak didukung dan tidak diuji. Pakai precision='fp32', compile=False.")
+        if compile and not hasattr(torch, "compile"):
+            raise ValueError("compile=True memerlukan torch.compile (torch >= 2.0)")
+        if fast_layernorm:
+            patch_fast_layernorm(self.net_g)
+        if precision == "fp16":
+            self.net_g = self.net_g.half()
+        if channels_last:
+            self.net_g = self.net_g.to(memory_format=torch.channels_last)
+        if compile:
+            self.net_g = torch.compile(self.net_g)
+        self._optimized, self._precision, self._channels_last = True, precision, channels_last
+        return self
+
+    def _prepare(self, x):
+        if self._precision == "fp16":
+            x = x.half()
+        if self._channels_last:
+            x = x.contiguous(memory_format=torch.channels_last)
+        return x
 
     def feed_data(self, data, is_val=False):
         self.lq = data['lq'].to(self.device)
@@ -107,10 +172,14 @@ class ImageRestorationModel(BaseModel):
                 j = i + m
                 if j >= n:
                     j = n
-                pred = self.net_g(self.lq[i:j])
+                if self._optimized:
+                    with torch.autocast("cuda", dtype=torch.float16, enabled=self._precision == "autocast"):
+                        pred = self.net_g(self._prepare(self.lq[i:j]))
+                else:
+                    pred = self.net_g(self.lq[i:j])
                 if isinstance(pred, list):
                     pred = pred[-1]
-                outs.append(pred.detach().cpu())
+                outs.append(pred.detach().float().cpu() if self._optimized else pred.detach().cpu())
                 i = j
 
             self.output = torch.cat(outs, dim=0)

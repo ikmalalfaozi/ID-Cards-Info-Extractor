@@ -69,7 +69,7 @@ def parse(opt_path, is_train=False):
     return opt
 
 
-def create_model(opt, device=None):
+def create_model(opt, device=None, optimize=None):
     """
     Create model.
 
@@ -77,12 +77,16 @@ def create_model(opt, device=None):
         opt (dict): Configuration. It contains:
             model_type (str): Model type.
         device (str, optional): "cpu", "cuda" or None for automatic (see idcard_extractor.config.get_device).
+        optimize (dict, optional): keyword arguments for `ImageRestorationModel.optimize` (opt-in speedups, e.g.
+            {"precision": "fp16", "compile": True}); None keeps the original inference path.
     """
     model_type = opt['model_type']
     if model_type == 'ImageRestorationModel':
         model = ImageRestorationModel(opt, device=device)
     else:
         raise ValueError(f'{model_type} is not found.')
+    if optimize:
+        model.optimize(**optimize)
     return model
 
 

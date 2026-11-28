@@ -79,7 +79,7 @@ setelan tesis. Pengaruhnya pada akurasi perlu divalidasi sebelum dipakai; lihat 
 |---|---|
 | `idcard_extractor/image_alignment/` | detektor dokumen, sudut (DocAligner lewat onnxruntime), orientasi, warp |
 | `idcard_extractor/preprocessing/` | contrast enhancement, denoising, deblurring klasik (`msr`, `msrcr`, `msrcp` punya opsi `fast=True`, lihat catatan di bawah) |
-| `idcard_extractor/nafnet/` | NAFNet untuk restorasi (konfigurasi di `nafnet/options/`) |
+| `idcard_extractor/nafnet/` | NAFNet untuk restorasi (konfigurasi di `nafnet/options/`; `model.optimize(...)` opsional untuk mempercepat, lihat catatan di bawah) |
 | `idcard_extractor/ocr/` | `DonutInfoExtractor` |
 | `idcard_extractor/model_store.py`, `model_manifest.json` | unduhan model, dipin ke commit dan sha256 |
 | `examples/`, `notebooks/` | contoh per tahap; notebook smoke test Colab/Kaggle |
@@ -94,6 +94,20 @@ pip install -e ".[dev]" && pytest
 Catatan `fast=True` pada `msr`, `msrcr`, `msrcp`: blur Gauss bersigma besar dikerjakan pada resolusi diperkecil dengan float32, sehingga 7 sampai 36 kali lebih cepat
 (citra 856x540, CPU 4 inti) dan PSNR 42 sampai 53 dB terhadap jalur asli. Bawaannya tetap `fast=False`. Kesetaraan CER Donut baru teruji pada
 kondisi asli dan bayangan (MSRCR, MSRCP); pada citra gelap belum terbukti setara, jadi pakai untuk kecepatan, bukan sebagai klaim hasil identik.
+
+Catatan `optimize` pada NAFNet: `create_model(opt, optimize={"precision": "fp16", "compile": True})` atau `model.optimize(precision=..., compile=..., channels_last=True,
+fast_layernorm=True)` mempercepat inferensi; bawaannya tidak berubah (tanpa `optimize` jalur lama dipakai apa adanya). `fp16`, `autocast` dan `compile` hanya untuk CUDA
+(di CPU memunculkan `ValueError`). Hasil uji di GPU T4, citra 856x540, 100 dokumen, margin kesetaraan CER Donut +-0,005:
+
+| Model | Opsi | Kecepatan | Kesetaraan CER |
+|---|---|---|---|
+| NAFNet-SIDD-W32 (denoising) | `fp16` + `compile` | 4,2x | setara |
+| NAFNet-REDS-W64 (deblurring) | `fp32` + `compile` | 1,4x | setara |
+| NAFNet-REDS-W64 | `autocast` + `compile` | 4,5x | setara pada blur gerak; **belum terbukti** pada blur rata-rata 7x7 (selisih CER -0,0066 sampai 0,0085) |
+| NAFNet-REDS-W64 | `fp16` | n/a | keluaran NaN, jangan dipakai |
+
+Kombinasi lain (SIDD-W64, GoPro, GPU selain T4) belum diuji. `compile` memakan 37 sampai 55 detik pada panggilan pertama dan dikompilasi untuk satu bentuk masukan
+(856x540); bentuk baru memicu kompilasi ulang. Jalur CUDA belum diuji oleh tes otomatis di repo ini (tes CUDA di `tests/test_nafnet_optimize.py` dilewati tanpa GPU).
 
 ## Status pengujian
 
