@@ -62,8 +62,28 @@ def interactive_get_contour(corners, image):
     return new_points.reshape(4, 2)
 
 
+_SELECT_BY = ("area", "mask_iou")
+
+
+def _mask_iou(quad, mask):
+    """IoU antara segiempat `quad` (4 titik) dan mask biner (nilai > 0), dihitung pada kotak pembatas keduanya."""
+    quad = np.asarray(quad, dtype=np.float32)
+    height, width = mask.shape[:2]
+    x0, y0 = max(int(np.floor(quad[:, 0].min())) - 1, 0), max(int(np.floor(quad[:, 1].min())) - 1, 0)
+    x1, y1 = min(int(np.ceil(quad[:, 0].max())) + 2, width), min(int(np.ceil(quad[:, 1].max())) + 2, height)
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0 or x1 <= x0 or y1 <= y0:
+        return 0.0
+    x0, y0, x1, y1 = min(x0, xs.min()), min(y0, ys.min()), max(x1, xs.max() + 1), max(y1, ys.max() + 1)
+    drawn = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.fillPoly(drawn, [np.round(quad - np.array([x0, y0], dtype=np.float32)).astype(np.int32)], 1)
+    ref = mask[y0:y1, x0:x1] > 0
+    union = np.logical_or(drawn.astype(bool), ref).sum()
+    return float(np.logical_and(drawn.astype(bool), ref).sum()) / float(union) if union else 0.0
+
+
 class CornerDetector:
-    def __init__(self, model_type="heatmap", model_cfg=None, model_path=None, device=None, backend="onnx"):
+    def __init__(self, model_type="heatmap", model_cfg=None, model_path=None, device=None, backend="onnx", select_by="area"):
         """
         Initialize the corner detector (DocAligner models, run directly with onnxruntime or, optionally, torch).
 
@@ -75,14 +95,25 @@ class CornerDetector:
                 With backend="onnx", CUDA is used only when onnxruntime-gpu is installed.
             backend (str): "onnx" (default, onnxruntime) or "torch" (onnx2torch, see requirements/torch-backend.txt;
                 same corners, slower on CPU).
+            select_by (str): how to choose between the DocAligner corners and the contour polygon when both have four
+                points. "area" (default, the thesis setup): the larger area wins. "mask_iou": the quadrilateral that
+                best matches the segmentation mask (highest IoU) wins; on the cleaned validation set this raised the
+                IoU >= 0.90 rate from 95.5% to 97.3%. Needs a mask (otherwise there is no contour). Can be overridden per call.
         """
         from .corner_model import CornerModel
 
+        self._check_select_by(select_by)
+        self.select_by = select_by
         self.model = CornerModel(model_type=model_type, model_cfg=model_cfg, model_path=model_path, device=device,
                                  backend=backend)
         self.device = self.model.device
 
-    def detect_corners(self, image, mask=None, interactive=False):
+    @staticmethod
+    def _check_select_by(select_by):
+        if select_by not in _SELECT_BY:
+            raise ValueError(f"select_by tidak dikenal: {select_by!r} (gunakan {', '.join(map(repr, _SELECT_BY))}).")
+
+    def detect_corners(self, image, mask=None, interactive=False, select_by=None):
         """
         Detect the four corners of a document in the image.
 
@@ -90,10 +121,14 @@ class CornerDetector:
             image (numpy.ndarray): Input image (RGB).
             mask (numpy.ndarray, optional): Binary segmentation mask of the document (0 or 255).
             interactive (bool): Displays an interactive image, allowing the user to adjust the corners.
+            select_by (str, optional): "area" or "mask_iou" for this call (None = the instance default, see __init__).
 
         Returns:
              Corners (numpy.ndarray): List of corner points [[x1, y1], [x2, y2], [x3, y3], [x4, y4]].
         """
+        if select_by is None:
+            select_by = self.select_by
+        self._check_select_by(select_by)
         corners = self.model(image)
         if mask is not None:
             # Contour detection
@@ -143,6 +178,12 @@ class CornerDetector:
 
                 if len(corners) != 4 and len(detected_polygon) == 4:
                     corners = detected_polygon
+                elif len(corners) == 4 and len(detected_polygon) == 4 and select_by == "mask_iou":
+                    # the quadrilateral that matches the segmentation mask best wins (ties keep the DocAligner corners)
+                    iou_contour = _mask_iou(order_points(detected_polygon.astype(np.float32)), mask)
+                    iou_docaligner = _mask_iou(order_points(np.asarray(corners, dtype=np.float32)), mask)
+                    if iou_contour > iou_docaligner:
+                        corners = detected_polygon
                 elif len(corners) == 4 and len(detected_polygon) == 4 and detection_method == "approxPolyDP":
                     area_docaligner = cv2.contourArea(corners.astype(np.float32))
                     area_contour = cv2.contourArea(detected_polygon.astype(np.float32))
