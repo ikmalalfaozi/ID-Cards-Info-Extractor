@@ -68,9 +68,10 @@ print(DonutInfoExtractor().predict(Image.fromarray(card)))   # dict berisi field
 
 Gambar antar tahap berupa `np.ndarray` RGB (HWC, uint8). Field hasilnya bergantung jenis dokumen: KTP (mis. `nomor_identitas`, `nama_lengkap`,
 `tempat_tanggal_lahir`), SIM (`nomor_sim`, `golongan_sim`), Paspor (`nomor_paspor`, `jenis_paspor`). Contoh di atas melewati tahap preprocessing; tahap itu ada di contoh per tahap.
+`CornerDetector(select_by="mask_iou")` (bawaan `"area"`, setelan tesis) memilih antara sudut DocAligner dan poligon kontur berdasarkan kecocokan dengan mask, bukan luas terbesar; pada validasi bersih IoU >= 0,90 naik dari 95,5% ke 97,3%.
 
 Device dipilih otomatis (CUDA bila ada); paksa CPU dengan `IDCARD_DEVICE=cpu`. Donut punya opsi kecepatan
-(`num_beams`, `max_length`, `dtype`, `quantize`, `predict_batch`, `stop_on_repeat`), semuanya mati secara bawaan agar sama dengan
+(`num_beams`, `max_length`, `dtype`, `quantize`, `predict_batch`, `stop_on_repeat`) dan satu opsi akurasi (`unk_to_one`), semuanya mati secara bawaan agar sama dengan
 setelan tesis. Pengaruhnya pada akurasi perlu divalidasi sebelum dipakai; lihat bagian "Kecepatan Donut" di `docs/INSTALL.md`.
 
 ## Isi repo

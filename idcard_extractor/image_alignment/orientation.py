@@ -7,7 +7,7 @@ from ..model_store import resolve_model_path
 
 
 class DocOrientationDetector:
-    def __init__(self, google_drive_file_id=None, model_save_path=None, *, model_path=None, device=None):
+    def __init__(self, google_drive_file_id=None, model_save_path=None, *, model_path=None, device=None, model_key="doc-oc"):
         """
         Initialize the document orientation detector.
         By default the model ("doc-oc") is resolved through the model manifest (Hugging Face, pinned
@@ -18,8 +18,9 @@ class DocOrientationDetector:
             model_save_path: Alias of `model_path` (backward compatibility).
             model_path (str, optional): Local YOLO weights to use instead of the managed model.
             device (str, optional): "cpu", "cuda" or None for automatic.
+            model_key (str, optional): manifest key of the managed model (default "doc-oc"; e.g. "doc-oc-v2" for the retrained release).
         """
-        self.model_path = str(resolve_model_path("doc-oc", model_path=model_path, model_save_path=model_save_path,
+        self.model_path = str(resolve_model_path(model_key, model_path=model_path, model_save_path=model_save_path,
                                                  google_drive_file_id=google_drive_file_id))
 
         # 1. Determine the device

@@ -9,7 +9,7 @@ import idcard_extractor.ocr.donut as d
 
 class FakeTokenizer:
     pad_token_id, eos_token_id, unk_token_id = 1, 2, 3
-    pad_token, eos_token = "<pad>", "</s>"
+    pad_token, eos_token, unk_token = "<pad>", "</s>", "<unk>"
 
     def __call__(self, prompt, add_special_tokens=False, return_tensors="pt"):
         return {"input_ids": torch.tensor([[7, 8]])}
@@ -17,6 +17,7 @@ class FakeTokenizer:
 
 class FakeProcessor:
     tokenizer = FakeTokenizer()
+    decoded = None          # bila diisi, batch_decode mengembalikan teks ini untuk setiap baris
 
     @classmethod
     def from_pretrained(cls, *a, **kw):
@@ -27,6 +28,8 @@ class FakeProcessor:
         return SimpleNamespace(pixel_values=torch.zeros(len(images), 3, 4, 4))
 
     def batch_decode(self, sequences):
+        if self.decoded is not None:
+            return [self.decoded for _ in sequences]
         return [f"<s_id><k>{int(row[0])}</k></s>" for row in sequences]
 
     def token2json(self, sequence):
@@ -185,3 +188,44 @@ def test_stop_on_repeat_really_shortens_generation_with_transformers():
     stopped = model.generate(prompt, stopping_criteria=d.StoppingCriteriaList([d.RepeatedTokenStop(10)]), **common)
     assert full.shape[1] == 60
     assert stopped.shape[1] <= 2 + 10 + 1 and (stopped[0, 2:2 + 10] == 5).all()
+
+
+def test_unk_forbidden_by_default_and_kept_in_output(donut, monkeypatch):
+    monkeypatch.setattr(FakeProcessor, "decoded", "<s_id><k>A<unk>B</k></s>")
+    ex = donut()
+    out = ex.predict(IMG)
+    assert ex.model.calls[0][1]["bad_words_ids"] == [[3]]
+    assert out == {"seq": "<k>A<unk>B</k>"}             # tidak diubah
+
+
+def test_unk_to_one_allows_unk_and_replaces_it(donut, monkeypatch):
+    monkeypatch.setattr(FakeProcessor, "decoded", "<s_id><k>A<unk>B</k></s>")
+    ex = donut(unk_to_one=True)
+    out = ex.predict(IMG)
+    assert "bad_words_ids" not in ex.model.calls[0][1]
+    assert out == {"seq": "<k>A1B</k>"}
+
+
+def test_unk_to_one_per_call_override_in_both_directions(donut, monkeypatch):
+    monkeypatch.setattr(FakeProcessor, "decoded", "<s_id><k><unk></k></s>")
+    ex = donut()                                           # instans: mati
+    assert ex.predict(IMG, unk_to_one=True) == {"seq": "<k>1</k>"}
+    assert "bad_words_ids" not in ex.model.calls[-1][1]
+    ex = donut(unk_to_one=True)                            # instans: hidup
+    assert ex.predict(IMG, unk_to_one=False) == {"seq": "<k><unk></k>"}
+    assert ex.model.calls[-1][1]["bad_words_ids"] == [[3]]
+    assert ex.predict(IMG) == {"seq": "<k>1</k>"}      # None = bawaan instans
+
+
+def test_unk_to_one_applies_to_every_item_of_a_batch(donut, monkeypatch):
+    monkeypatch.setattr(FakeProcessor, "decoded", "<s_id><k>1<unk>1</k></s>")
+    out = donut(unk_to_one=True).predict_batch([IMG, IMG, IMG], batch_size=2)
+    assert out == [{"seq": "<k>111</k>"}] * 3
+
+
+@pytest.mark.parametrize("bad", ["ya", 1, 0])
+def test_unk_to_one_must_be_bool(donut, bad):
+    with pytest.raises(ValueError, match="unk_to_one"):
+        donut(unk_to_one=bad)
+    with pytest.raises(ValueError, match="unk_to_one"):
+        donut().predict(IMG, unk_to_one=bad)

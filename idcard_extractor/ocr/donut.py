@@ -33,7 +33,7 @@ class RepeatedTokenStop(StoppingCriteria):
 class DonutInfoExtractor:
     def __init__(self, model_name: Optional[str] = None, revision: Optional[str] = None, device: Optional[str] = None,
                  num_beams: int = 3, max_length: Optional[int] = None, dtype: Optional[str] = None,
-                 quantize: Optional[str] = None, stop_on_repeat: Optional[int] = None):
+                 quantize: Optional[str] = None, stop_on_repeat: Optional[int] = None, unk_to_one: bool = False):
         """
         Initialize DonutInfoExtractor with the Donut model.
 
@@ -56,6 +56,11 @@ class DonutInfoExtractor:
             (>= 2; off by default). Cuts the degenerate loops Donut falls into on very noisy images, which otherwise
             run to the model limit and end up unparsed anyway. Valid outputs that contain a run of that many identical
             tokens would be cut too, so keep it generous (10 or more). Can be overridden per call.
+        unk_to_one (bool): Allow `<unk>` while decoding and replace it with "1" afterwards (off by default: `<unk>` is
+            forbidden, as in the thesis setup). The donut-base vocabulary has no piece for a "1" that is not preceded by a
+            space (e.g. "A1" or a digit right after a tag), so such a digit is the unknown token; in the training targets
+            every `<unk>` came from a "1". With `<unk>` forbidden the model is forced into a wrong token there. Only valid
+            when "1" is the sole character with this problem (checked on the Donut training targets). Can be overridden per call.
         """
         if dtype not in _DTYPES:
             raise ValueError(f"dtype tidak dikenal: {dtype!r} (gunakan {', '.join(map(repr, _DTYPES))}).")
@@ -68,6 +73,7 @@ class DonutInfoExtractor:
             raise ValueError("quantize='int8' hanya untuk CPU dengan dtype fp32.")
         self._check_beams(num_beams)
         self._check_repeat(stop_on_repeat)
+        self._check_unk(unk_to_one)
 
         default_repo, default_revision = external_revision("donut")
         if model_name is None:
@@ -81,6 +87,7 @@ class DonutInfoExtractor:
         self.dtype = dtype
         self.quantize = quantize
         self.stop_on_repeat = stop_on_repeat
+        self.unk_to_one = unk_to_one
         self.processor, self.model = self.download_model(model_name, revision=revision)
         self.model.to(self.device)
         if dtype in ("float16", "bfloat16"):
@@ -104,6 +111,11 @@ class DonutInfoExtractor:
                                            or stop_on_repeat < 2):
             raise ValueError(f"stop_on_repeat harus None atau bilangan bulat >= 2, diperoleh {stop_on_repeat!r}.")
 
+    @staticmethod
+    def _check_unk(unk_to_one):
+        if unk_to_one is not None and not isinstance(unk_to_one, bool):
+            raise ValueError(f"unk_to_one harus bool (atau None pada pemanggilan), diperoleh {unk_to_one!r}.")
+
     def _resolve_max_length(self, max_length: Optional[int]) -> int:
         limit = self.model.decoder.config.max_position_embeddings
         value = max_length or self.max_length or limit
@@ -124,24 +136,26 @@ class DonutInfoExtractor:
         return self.processor(images=img, return_tensors="pt")
 
     def predict(self, image: str | Image.Image, task_prompt: str = "<s_id>", num_beams: Optional[int] = None,
-                max_length: Optional[int] = None, stop_on_repeat: Optional[int] = None) -> Dict[str, Any]:
+                max_length: Optional[int] = None, stop_on_repeat: Optional[int] = None,
+                unk_to_one: Optional[bool] = None) -> Dict[str, Any]:
         """
         Predict information from KTP images using the Donut model.
 
         Parameters:
         image (str | Image.Image): Path or PIL Image of the input KTP image.
         task_prompt (str): Task prompt for the Donut model
-        num_beams, max_length, stop_on_repeat: Override the instance defaults for this call (None = instance default).
+        num_beams, max_length, stop_on_repeat, unk_to_one: Override the instance defaults for this call (None = instance default).
 
         Returns:
         Dict[str, Any]: Predicted information extracted from the image.
         """
         return self.predict_batch([image], task_prompt, num_beams=num_beams, max_length=max_length,
-                                  stop_on_repeat=stop_on_repeat)[0]
+                                  stop_on_repeat=stop_on_repeat, unk_to_one=unk_to_one)[0]
 
     def predict_batch(self, images: Sequence[str | Image.Image], task_prompt: str = "<s_id>",
                       num_beams: Optional[int] = None, max_length: Optional[int] = None,
-                      batch_size: Optional[int] = None, stop_on_repeat: Optional[int] = None) -> List[Dict[str, Any]]:
+                      batch_size: Optional[int] = None, stop_on_repeat: Optional[int] = None,
+                      unk_to_one: Optional[bool] = None) -> List[Dict[str, Any]]:
         """
         Predict several images at once (one `generate` call per `batch_size` images; default: all in one call).
         Returns one dict per image, in the same order. Faster than calling `predict` in a loop, mainly on GPU.
@@ -154,17 +168,19 @@ class DonutInfoExtractor:
         length = self._resolve_max_length(max_length)
         self._check_repeat(stop_on_repeat)
         repeat = stop_on_repeat or self.stop_on_repeat
+        self._check_unk(unk_to_one)
+        unk = self.unk_to_one if unk_to_one is None else unk_to_one
         step = batch_size or len(images)
         if step < 1:
             raise ValueError(f"batch_size harus >= 1, diperoleh {batch_size!r}.")
 
         results: List[Dict[str, Any]] = []
         for start in range(0, len(images), step):
-            results.extend(self._predict_chunk(images[start:start + step], task_prompt, beams, length, repeat))
+            results.extend(self._predict_chunk(images[start:start + step], task_prompt, beams, length, repeat, unk))
         return results
 
     def _predict_chunk(self, images, task_prompt: str, num_beams: int, max_length: int,
-                       stop_on_repeat: Optional[int] = None) -> List[Dict[str, Any]]:
+                       stop_on_repeat: Optional[int] = None, unk_to_one: bool = False) -> List[Dict[str, Any]]:
         tokenizer = self.processor.tokenizer
         pixel_values = self.processor(images=images, return_tensors="pt").pixel_values.to(self.device)
         if self._torch_dtype is not None:
@@ -175,6 +191,8 @@ class DonutInfoExtractor:
         extra = {}
         if stop_on_repeat:                       # tanpa opsi ini panggilan generate persis seperti pengaturan tesis
             extra["stopping_criteria"] = StoppingCriteriaList([RepeatedTokenStop(stop_on_repeat)])
+        if not unk_to_one:                       # bawaan: <unk> dilarang (pengaturan tesis)
+            extra["bad_words_ids"] = [[tokenizer.unk_token_id]]
         sequences = self.model.generate(
             pixel_values,
             decoder_input_ids=prompt_ids,
@@ -183,7 +201,6 @@ class DonutInfoExtractor:
             eos_token_id=tokenizer.eos_token_id,
             use_cache=True,
             num_beams=num_beams,
-            bad_words_ids=[[tokenizer.unk_token_id]],
             **extra,
         )
 
@@ -191,6 +208,8 @@ class DonutInfoExtractor:
         for sequence in self.processor.batch_decode(sequences):
             sequence = sequence.replace(tokenizer.eos_token, "").replace(tokenizer.pad_token, "")
             sequence = re.sub(r"<.*?>", "", sequence, count=1).strip()  # Remove first task start token
+            if unk_to_one:
+                sequence = sequence.replace(tokenizer.unk_token, "1")
             parsed.append(self.processor.token2json(sequence))
         return parsed
 

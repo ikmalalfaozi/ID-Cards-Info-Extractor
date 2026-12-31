@@ -202,6 +202,16 @@ def test_only_subset_updates_only_those_models(env):
     assert new["models"]["b"]["sha256"] and new["models"]["a"] == env.manifest["models"]["a"]
 
 
+def test_only_subset_keeps_full_model_card_and_license(env):
+    """Rilis sebagian (--only) tidak boleh menimpa README/LICENSE dengan tabel parsial."""
+    api = FakeApi()
+    assert run(env, ["--execute", "--license", "other", "--yolo-license", "AGPL-3.0", "--yes", "--only", "b"], api=api) == 0
+    assert "yolo/a.pt" not in api.uploaded                                   # hanya b yang diunggah
+    card = api.uploaded["README.md"].decode()
+    assert "`a`" in card and "`b`" in card and ms.sha256_file(env.yolo / "a.pt") in card
+    assert "`yolo/*.pt`" in api.uploaded["LICENSE.md"].decode()             # baris YOLO tetap ada walau a tidak diunggah
+
+
 def test_unknown_only_key_is_rejected(env):
     with pytest.raises(SystemExit, match="tidak ada"):
         run(env, ["--only", "zzz"])

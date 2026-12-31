@@ -96,6 +96,16 @@ def gather(manifest: Dict[str, Any], yolo_dir: Path, workdir: Path, only: Option
 
 
 # --------------------------------------------------------------------- konten
+def manifest_rows(manifest: Dict[str, Any], rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Baris untuk model card dan LICENSE.md: SEMUA model di manifest, bukan hanya yang diunggah (`--only`).
+
+    Tanpa ini, rilis sebagian (mis. hanya doc-seg-v2 dan doc-oc-v2) menimpa README.md dan LICENSE.md di Hub dengan tabel
+    yang hanya memuat berkas yang diunggah."""
+    by_key = {r["key"]: r for r in rows}
+    return [by_key.get(key) or {"key": key, "file": e["file"], "sha256": e.get("sha256"), "size": e.get("size"),
+                                "path": None, "status": "manifest"} for key, e in manifest["models"].items()]
+
+
 def fetch_license_text(opener: Callable[..., Any] = urllib.request.urlopen, url: str = NAFNET_LICENSE_URL) -> str:
     with opener(url, timeout=30) as r:
         return r.read().decode("utf-8")
@@ -168,6 +178,9 @@ Rilis: `{tag}`. Repo ini dipakai oleh `idcard_extractor/model_store.py` dengan c
 
 - `yolo/doc-seg.pt`: segmentasi dokumen. `yolo/doc-oc.pt`: klasifikasi orientasi dokumen (0/90/180/270).
   `yolo/doc-type-cls.pt`: klasifikasi jenis dokumen (KTP, SIM, Passport, Other). Model YOLO (Ultralytics).
+- `yolo/doc-seg-v2.pt` dan `yolo/doc-oc-v2.pt` (rilis `v1.2`): segmentasi dan klasifikasi orientasi yang dilatih ulang pada dataset
+  yang sudah dibersihkan (pembagian per dokumen, label arah tegak diperiksa manual, tanpa augmentasi cermin horizontal pada orientasi).
+  Model `doc-seg` dan `doc-oc` tetap tersedia dan tidak berubah.
 - `nafnet/*.pth`: bobot resmi **NAFNet / NAFSSR** dari penulis aslinya ([megvii-research/NAFNet]({NAFNET_REPO_URL})),
   tidak dimodifikasi dan disalin ulang di sini agar dapat diunduh tanpa Google Drive. Kode NAFNet berlisensi MIT
   (megvii-model, 2022) dengan bagian BasicSR berlisensi Apache-2.0; teks lisensinya ada di
@@ -312,9 +325,10 @@ def main(argv: Optional[List[str]] = None, api: Any = None, license_fetcher: Cal
         print("Dibatalkan.")
         return 1
 
-    readme = build_model_card(rows, repo_id, tag, args.license_id)
-    license_md = build_license_md(rows, args.yolo_license, args.yolo_license_link) if args.license_id == "other" else None
-    docaligner_license = docaligner_license_fetcher() if any(r["file"].startswith("docaligner/") for r in rows) else None
+    doc_rows = manifest_rows(manifest, rows)            # README/LICENSE memuat seluruh manifest, walau hanya sebagian yang diunggah
+    readme = build_model_card(doc_rows, repo_id, tag, args.license_id)
+    license_md = build_license_md(doc_rows, args.yolo_license, args.yolo_license_link) if args.license_id == "other" else None
+    docaligner_license = docaligner_license_fetcher() if any(r["file"].startswith("docaligner/") for r in doc_rows) else None
     oid = publish(api, repo_id, tag, build_operations(rows, readme, license_fetcher(), license_md, docaligner_license))
     print(f"Commit: {oid}")
 

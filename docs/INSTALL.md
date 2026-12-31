@@ -107,6 +107,7 @@ Opsi berikut mengubah kecepatan dan sebaiknya divalidasi (mis. CER) sebelum dipa
 | `max_length=300` (konstruktor atau per panggilan) | memotong generasi yang tak berujung; tidak mengubah keluaran yang valid. Tidak boleh melebihi batas model (1536) |
 | `num_beams=1` | greedy, lebih cepat (uji CPU: ±1,4x); keluaran bisa berbeda dari beam 3 |
 | `stop_on_repeat=10` (konstruktor atau per panggilan; bawaan mati) | menghentikan urutan yang mengulang satu token yang sama 10 kali berturut-turut. Pada log ablasi, 43% waktu habis di loop semacam itu (keluarannya tak ter-parse). Pada beam search, `generate` baru berhenti bila semua beam berulang, jadi hematnya bisa lebih kecil (belum diukur pada Donut asli). Pakai nilai besar (>= 10): keluaran sah dengan deretan token identik sepanjang itu ikut terpotong |
+| `unk_to_one=True` (konstruktor atau per panggilan; bawaan mati) | opsi akurasi, bukan kecepatan: `<unk>` diizinkan saat decoding lalu diganti "1". Kosakata `donut-base` tidak punya potongan untuk angka "1" yang tidak didahului spasi (mis. "A1" atau angka tepat setelah tag), sehingga angka itu menjadi `<unk>`; pada target latih Donut semua `<unk>` berasal dari "1". Dengan `<unk>` dilarang (bawaan, setelan tesis) model dipaksa memilih token lain dan salah. Pada validasi bersih 146: 2 dokumen membaik, 144 sama, 0 memburuk (untuk tiga model Donut berbeda). Hanya benar bila "1" satu-satunya karakter bermasalah; periksa jumlah `<unk>` pada data baru |
 | `predict_batch(images, batch_size=...)` | satu `generate` untuk beberapa gambar; terutama bermanfaat di GPU |
 | `dtype="bfloat16"` / `"float16"` | `float16` hanya CUDA; belum divalidasi |
 | `quantize="int8"` | kuantisasi dinamis, hanya CPU; ±1,4x lebih cepat tetapi keluaran berubah |
@@ -135,6 +136,10 @@ Variabel lingkungan:
 | `IDCARD_MODELS_DIR=<folder>` | mirror lokal dengan struktur `yolo/`, `nafnet/` seperti repo Hugging Face |
 | `IDCARD_NO_FALLBACK=1` | matikan cadangan `gdown` (Google Drive); dipakai untuk membuktikan unduhan hanya dari Hugging Face |
 | `IDCARD_CACHE_DIR` | lokasi cache cadangan `gdown` (default `~/.cache/idcard_extractor`) |
+
+Model hasil latih ulang dirilis sebagai kunci terpisah (`doc-seg-v2`, `doc-oc-v2`; tag `v1.2`), jadi `doc-seg` dan `doc-oc` lama tetap
+tersedia dan tidak berubah. Memilihnya lewat `DocDetector(model_key="doc-seg-v2")` dan `DocOrientationDetector(model_key="doc-oc-v2")`;
+tanpa argumen, kunci lama tetap dipakai.
 
 Memakai model sendiri tanpa mengubah manifest: `DocDetector(model_path="...")`, `DocOrientationDetector(model_path="...")`,
 `load_doc_type_model("...")`, atau `pretrain_network_g: <path>` di YAML NAFNet (berkas harus sudah ada).

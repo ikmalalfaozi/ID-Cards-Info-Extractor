@@ -80,6 +80,16 @@ def test_yolo_detectors_use_manifest_by_default(module, cls, key, managed, monke
     assert managed == [key] and FakeYOLO.paths == [obj.model_path] and obj.model_path.endswith(f"{key}.bin")
 
 
+@pytest.mark.parametrize("module,cls,key", [("idcard_extractor.image_alignment.doc_detector", "DocDetector", "doc-seg-v2"),
+                                            ("idcard_extractor.image_alignment.orientation", "DocOrientationDetector", "doc-oc-v2")])
+def test_yolo_detectors_can_select_another_manifest_key(module, cls, key, managed, monkeypatch):
+    mod = import_or_skip(module)
+    monkeypatch.setattr(mod, "YOLO", FakeYOLO)
+    FakeYOLO.paths = []
+    obj = getattr(mod, cls)(model_key=key)
+    assert managed == [key] and obj.model_path.endswith(f"{key}.bin")
+
+
 @pytest.mark.parametrize("module,cls", [("idcard_extractor.image_alignment.doc_detector", "DocDetector"),
                                         ("idcard_extractor.image_alignment.orientation", "DocOrientationDetector")])
 def test_yolo_detectors_keep_backward_compatible_arguments(module, cls, managed, monkeypatch, tmp_path):

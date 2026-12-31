@@ -2,8 +2,8 @@
   "schema": 1,
   "hub": {
     "repo_id": "ikmalalfaozi/id-cards-extractor-models",
-    "tag": "v1.1",
-    "revision": "bc8414c110754330807f07ca111a417120058f3a"
+    "tag": "v1.2",
+    "revision": "2bc45453bddc6db99585e5925499a2a36a277187"
   },
   "models": {
     "doc-seg": {
@@ -21,6 +21,16 @@
       "fallback": {
         "gdrive": "1oIJ9KlGXNqvbcYknTWR0zb153Fjhzwua"
       }
+    },
+    "doc-seg-v2": {
+      "file": "yolo/doc-seg-v2.pt",
+      "sha256": "4496cfb6c4da266cb5257cb574a4b16d970eb7a5e11b97e7956e08ffa27f37c6",
+      "size": 6011812
+    },
+    "doc-oc-v2": {
+      "file": "yolo/doc-oc-v2.pt",
+      "sha256": "b5cb20c9c6021ff12ee7c92ab20210f98e2cbee871d3c2c2435991f31e987fb2",
+      "size": 3192130
     },
     "doc-type-cls": {
       "file": "yolo/doc-type-cls.pt",
