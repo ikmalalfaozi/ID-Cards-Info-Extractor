@@ -136,6 +136,10 @@ Variabel lingkungan:
 | `IDCARD_NO_FALLBACK=1` | matikan cadangan `gdown` (Google Drive); dipakai untuk membuktikan unduhan hanya dari Hugging Face |
 | `IDCARD_CACHE_DIR` | lokasi cache cadangan `gdown` (default `~/.cache/idcard_extractor`) |
 
+Model hasil latih ulang dirilis sebagai kunci terpisah (`doc-seg-v2`, `doc-oc-v2`; tag `v1.2`), jadi `doc-seg` dan `doc-oc` lama tetap
+tersedia dan tidak berubah. Memilihnya lewat `DocDetector(model_key="doc-seg-v2")` dan `DocOrientationDetector(model_key="doc-oc-v2")`;
+tanpa argumen, kunci lama tetap dipakai.
+
 Memakai model sendiri tanpa mengubah manifest: `DocDetector(model_path="...")`, `DocOrientationDetector(model_path="...")`,
 `load_doc_type_model("...")`, atau `pretrain_network_g: <path>` di YAML NAFNet (berkas harus sudah ada).
 
